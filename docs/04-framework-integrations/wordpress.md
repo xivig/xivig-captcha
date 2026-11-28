@@ -27,7 +27,9 @@ wp-content/
 Navigate to **Settings > Xivig Captcha** in the WordPress admin panel.
 
 ### Security Controls:
-- **Secret Key**: Must be at least 32 characters long. If left blank, it automatically seeds from WordPress's private `AUTH_KEY`.
+- **Secret Key**: Must be at least 32 characters long. If left blank, it uses WordPress's `AUTH_KEY` or generates and persists a random 64-character hex secret.
+- **Challenge Mode**: Choose between `Invisible Proof-of-Work`, `Image CAPTCHA (Distorted Text)`, `Interactive Slider`, or `Hybrid`.
+- **Trusted Reverse Proxy**: Opt-in checkbox (`trust_proxy_headers`) before honoring `CF-Connecting-IP` or `X-Forwarded-For` headers.
 - **Proof of Work Difficulty**:
   - `2 - Ultra Light`: Minimal friction (~5ms solve time).
   - `3 - Standard (Recommended)`: Ideal balance of security and responsiveness (~20ms).

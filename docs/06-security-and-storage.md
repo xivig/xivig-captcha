@@ -23,9 +23,9 @@ Every challenge issued by the server is sealed in an **AES-256-GCM authenticated
    Tag: 16 bytes GCM authentication tag
 ```
 
-- **Key Isolation**: The encryption key is derived dynamically via HKDF with package-specific context, preventing key reuse across different components.
-- **Authenticated Additional Data (AAD)**: Hardened with versioned AAD (`XIVIG-AEGIS-TOKEN-V1`), ensuring ciphertexts cannot be spliced or reused in differing contexts.
-- **Client Binding**: Tokens are cryptographically bound to the client's `/24` IPv4 or `/64` IPv6 subnet and SHA-256 User-Agent signature.
+- **Key Isolation**: Encryption keys are derived dynamically via HKDF with component-specific contexts (`xivig-aegis-token-v1`, `xivig-aegis-image-v1`, `xivig-aegis-slider-v1`, `xivig-aegis-audio-v1`).
+- **Authenticated Additional Data (AAD)**: Versioned AAD prevents ciphertexts from being spliced across challenge types.
+- **Client & Cross-Challenge Binding**: Outer tokens bind to `/24` IPv4 or `/64` IPv6 subnets and SHA-256 User-Agent signatures; `image_token` and `puzzle_token` bind to the parent challenge seed to prevent cross-IP solver-farm transplanting.
 
 ---
 

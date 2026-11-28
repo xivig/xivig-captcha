@@ -32,6 +32,7 @@
     "psr/http-message": "^2.0"
   },
   "suggest": {
+    "ext-gd": "For server-side PNG rendering in ImageChallenge and InteractiveChallenge (SVG fallback is used if absent)",
     "psr/simple-cache": "To use Redis or Memcached via PSR-16 cache adapters (^3.0)",
     "psr/http-server-middleware": "To use the PSR-15 middleware adapter for Symfony, Slim or Mezzio (^1.0)",
     "illuminate/support": "For deep Laravel service provider and validation integration (^10.0|^11.0|^12.0|^13.0)"

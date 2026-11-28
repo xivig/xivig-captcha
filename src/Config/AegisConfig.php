@@ -13,6 +13,7 @@ final class AegisConfig
 {
     public const MODE_INVISIBLE = 'invisible';
     public const MODE_INTERACTIVE = 'interactive';
+    public const MODE_IMAGE = 'image';
     public const MODE_HYBRID = 'hybrid';
 
     public function __construct(
@@ -26,7 +27,8 @@ final class AegisConfig
         public readonly bool $blockDatacenterIps = false,
         public readonly array $ipWhitelist = [],
         public readonly string $challengeEndpoint = '/aegis/challenge',
-        public readonly string $payloadField = 'aegis_payload'
+        public readonly string $payloadField = 'aegis_payload',
+        public readonly array $datacenterCidrs = []
     ) {
         if (strlen($this->secretKey) < 32) {
             throw new InvalidArgumentException(
@@ -34,7 +36,7 @@ final class AegisConfig
             );
         }
 
-        if (!in_array($this->mode, [self::MODE_INVISIBLE, self::MODE_INTERACTIVE, self::MODE_HYBRID], true)) {
+        if (!in_array($this->mode, [self::MODE_INVISIBLE, self::MODE_INTERACTIVE, self::MODE_IMAGE, self::MODE_HYBRID], true)) {
             throw new InvalidArgumentException('Invalid Aegis mode.');
         }
 
@@ -77,7 +79,8 @@ final class AegisConfig
             blockDatacenterIps: (bool)($options['block_datacenter_ips'] ?? false),
             ipWhitelist: (array)($options['ip_whitelist'] ?? []),
             challengeEndpoint: (string)($options['challenge_endpoint'] ?? '/aegis/challenge'),
-            payloadField: (string)($options['payload_field'] ?? 'aegis_payload')
+            payloadField: (string)($options['payload_field'] ?? 'aegis_payload'),
+            datacenterCidrs: (array)($options['datacenter_cidrs'] ?? [])
         );
     }
 }

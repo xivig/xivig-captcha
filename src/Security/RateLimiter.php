@@ -61,6 +61,9 @@ final class RateLimiter
 
         // 2. Secondary: Durable Multi-Process File-Based Sliding Window (PHP-FPM Safe)
         if ($this->fallbackPolicy === self::POLICY_DURABLE_FILE) {
+            if (random_int(1, 100) === 1) {
+                $this->garbageCollectFiles($now);
+            }
             return $this->checkDurableFile($ipKey, $now);
         }
 
@@ -201,11 +204,30 @@ LUA;
         ];
     }
 
+    private function garbageCollectFiles(int $now): void
+    {
+        if (!is_dir($this->storageDir)) {
+            return;
+        }
+        $cutoff = $now - $this->windowSeconds;
+        foreach (glob($this->storageDir . DIRECTORY_SEPARATOR . '*.limit') ?: [] as $file) {
+            if (!is_link($file) && (@filemtime($file) ?: 0) < $cutoff) {
+                @unlink($file);
+            }
+        }
+    }
+
     private function hashIpSubnet(string $ip): string
     {
         if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
             $parts = explode('.', $ip);
             return "{$parts[0]}.{$parts[1]}.{$parts[2]}.0";
+        }
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
+            $binary = inet_pton($ip);
+            if ($binary !== false) {
+                return bin2hex(substr($binary, 0, 8));
+            }
         }
         return $ip;
     }

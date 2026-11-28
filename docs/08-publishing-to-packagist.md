@@ -1,16 +1,16 @@
 # 08. Publishing to Packagist (Step-by-Step Guide)
 
-This guide walks you through publishing **`xivig/captcha`** to [Packagist.org](https://packagist.org), enabling developers worldwide to install it via `composer require xivig/captcha`.
+This guide documents how **`xivig/captcha`** is published and maintained on [Packagist.org](https://packagist.org/packages/xivig/captcha), enabling developers to install it via `composer require xivig/captcha`.
 
 ---
 
 ## 1. Prerequisites Checklist
 
-Before publishing, ensure the following are in place (already configured in this package):
-- [x] Valid `composer.json` with `"name": "xivig/captcha"` (passes `composer validate`).
+Before publishing a release, ensure the following are in place:
+- [x] Valid `composer.json` with `"name": "xivig/captcha"` (passes `composer validate --strict`).
 - [x] Standard `LICENSE` file (MIT).
 - [x] Configured `.gitignore` (excludes `vendor/`, `composer.lock`, storage files).
-- [x] All 16 automated security tests passing (`php tests/run_tests.php`).
+- [x] All 22 automated security tests passing (`php tests/run_tests.php`) and JS syntax checks passing (`node --check`).
 
 ---
 
@@ -31,54 +31,25 @@ git add .
 git commit -m "feat: release Xivig Captcha v2.0.0 enterprise anti-abuse engine"
 
 # Create semantic version tag
-git tag -a v2.0.0 -m "Release v2.0.0"
+git tag -a v2.1.0 -m "Release v2.1.0"
 ```
 
 ---
 
-## 3. Step 2: Create a Public GitHub Repository
+## 3. Step 2: Public GitHub Repository
 
-Packagist does not host your code; it indexes your public Git repository.
-
-1. Log into your GitHub account ([github.com](https://github.com)).
-2. Click the **+** (New) button in the top right and select **New repository**.
-3. Set the repository name to:
-   ```
-   xivig-captcha
-   ```
-4. Set visibility to **Public** *(Packagist requires public repositories unless using private Packagist)*.
-5. Leave "Initialize with README", ".gitignore", and "License" **unchecked** (we already created them).
-6. Click **Create repository**.
-
----
-
-## 4. Step 3: Link and Push to GitHub
-
-Link your local repository to GitHub and push your commits and tags:
+Packagist indexes the public GitHub repository at [github.com/xivig/xivig-captcha](https://github.com/xivig/xivig-captcha):
 
 ```bash
-# Link the remote (replace <YOUR_GITHUB_USERNAME> with your actual username)
-git remote add origin https://github.com/<YOUR_GITHUB_USERNAME>/xivig-captcha.git
-
-# Push code and tags
-git push -u origin main --tags
+# Push code and release tags
+git push -u origin main --follow-tags
 ```
 
 ---
 
-## 5. Step 4: Submit Package to Packagist
+## 4. Step 3: Packagist Listing & Automatic Updates
 
-1. Go to [Packagist.org](https://packagist.org).
-2. Log in or create an account (you can sign in directly using your GitHub account).
-3. Click the **Submit** button in the top navigation bar (or visit [packagist.org/packages/submit](https://packagist.org/packages/submit)).
-4. Paste your public GitHub repository URL:
-   ```
-   https://github.com/<YOUR_GITHUB_USERNAME>/xivig-captcha
-   ```
-5. Click **Check**. Packagist will clone your repository, validate `composer.json`, and confirm the package name is `xivig/captcha`.
-6. Click **Submit** to finalize publication.
-
-Your package is now live on Packagist!
+`xivig/captcha` is published on Packagist at [`https://packagist.org/packages/xivig/captcha`](https://packagist.org/packages/xivig/captcha).
 
 ---
 
@@ -112,7 +83,7 @@ Any PHP developer can now install your package globally in their projects:
 composer require xivig/captcha
 ```
 
-Or target the specific release:
+Or target the `2.x` release line:
 ```bash
-composer require xivig/captcha:^2.0
+composer require xivig/captcha:^2.1
 ```

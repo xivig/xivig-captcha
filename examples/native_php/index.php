@@ -6,10 +6,16 @@ require_once __DIR__ . '/../../src/Config/AegisConfig.php';
 require_once __DIR__ . '/../../src/Storage/NonceStorageInterface.php';
 require_once __DIR__ . '/../../src/Storage/FileNonceStorage.php';
 require_once __DIR__ . '/../../src/Crypto/ProofOfWork.php';
+require_once __DIR__ . '/../../src/Crypto/SealedToken.php';
 require_once __DIR__ . '/../../src/Crypto/TokenEngine.php';
 require_once __DIR__ . '/../../src/Engine/EnvironmentDetector.php';
 require_once __DIR__ . '/../../src/Engine/TrajectoryAnalyzer.php';
 require_once __DIR__ . '/../../src/Engine/RiskAnalyzer.php';
+require_once __DIR__ . '/../../src/Engine/AdaptiveDifficulty.php';
+require_once __DIR__ . '/../../src/Security/RateLimiter.php';
+require_once __DIR__ . '/../../src/Challenge/InteractiveChallenge.php';
+require_once __DIR__ . '/../../src/Challenge/AudioChallenge.php';
+require_once __DIR__ . '/../../src/Challenge/ImageChallenge.php';
 require_once __DIR__ . '/../../src/Http/AegisResponse.php';
 require_once __DIR__ . '/../../src/Aegis.php';
 require_once __DIR__ . '/../../src/Adapters/Native/NativeAegis.php';
@@ -84,7 +90,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <!-- Client SDK -->
     <script src="../../assets/js/aegis.js"></script>
     <script>
-        new Aegis({ endpoint: '?aegis=challenge' });
+        new Aegis({ endpoint: '/aegis/challenge' });
     </script>
 </body>
 </html>

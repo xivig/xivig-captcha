@@ -9,6 +9,7 @@ require_once __DIR__ . '/../src/Storage/FileNonceStorage.php';
 require_once __DIR__ . '/../src/Storage/Psr16NonceStorage.php';
 require_once __DIR__ . '/../src/Storage/RedisNonceStorage.php';
 require_once __DIR__ . '/../src/Crypto/ProofOfWork.php';
+require_once __DIR__ . '/../src/Crypto/SealedToken.php';
 require_once __DIR__ . '/../src/Crypto/TokenEngine.php';
 require_once __DIR__ . '/../src/Engine/EnvironmentDetector.php';
 require_once __DIR__ . '/../src/Engine/TrajectoryAnalyzer.php';
@@ -17,14 +18,17 @@ require_once __DIR__ . '/../src/Engine/AdaptiveDifficulty.php';
 require_once __DIR__ . '/../src/Security/RateLimiter.php';
 require_once __DIR__ . '/../src/Challenge/InteractiveChallenge.php';
 require_once __DIR__ . '/../src/Challenge/AudioChallenge.php';
+require_once __DIR__ . '/../src/Challenge/ImageChallenge.php';
 require_once __DIR__ . '/../src/Http/AegisResponse.php';
 require_once __DIR__ . '/../src/Aegis.php';
 
 use Aegis\Captcha\Aegis;
 use Aegis\Captcha\Challenge\AudioChallenge;
+use Aegis\Captcha\Challenge\ImageChallenge;
 use Aegis\Captcha\Challenge\InteractiveChallenge;
 use Aegis\Captcha\Config\AegisConfig;
 use Aegis\Captcha\Crypto\ProofOfWork;
+use Aegis\Captcha\Crypto\SealedToken;
 use Aegis\Captcha\Engine\AdaptiveDifficulty;
 use Aegis\Captcha\Security\RateLimiter;
 use Aegis\Captcha\Storage\FileNonceStorage;
@@ -194,31 +198,184 @@ assertTest($dCheck1['allowed'] && $dCheck2['allowed'] && !$dCheck3['allowed'], "
 array_map('unlink', glob("$rateDir/*.*"));
 @rmdir($rateDir);
 
-// 15. Interactive Slider Step-Up Security (No Answer Leak + Replay Prevention)
+// 15. Interactive Slider Step-Up Security (Encrypted Token + No Answer Leak + Replay Prevention)
+$interactiveSecret = 'secret-key-for-slider-puzzle-test';
 $interactiveMem = new MemoryNonceStorage();
-$interactive = new InteractiveChallenge('secret-key-for-slider-puzzle-test', $interactiveMem);
+$interactive = new InteractiveChallenge($interactiveSecret, $interactiveMem);
 $puzzle = $interactive->generateSliderPuzzle(300, 150);
-$noLeak = !isset($puzzle['target_hint']) && !isset($puzzle['x']) && !empty($puzzle['bg_image']) && !empty($puzzle['piece_image']);
-$targetData = json_decode(base64_decode($puzzle['token']), true);
+$noLeak = !isset($puzzle['target_hint']) && !isset($puzzle['x']) && !empty($puzzle['bg_image']) && !empty($puzzle['piece_image'])
+    && json_decode((string)base64_decode(strtr($puzzle['token'], '-_', '+/'), true), true) === null;
+$targetData = SealedToken::unseal($puzzle['token'], $interactiveSecret, 'xivig-aegis-slider-v1', 'XIVIG-AEGIS-SLIDER-V1');
 $targetX = (int)($targetData['x'] ?? 0);
 $validSlide = $interactive->verifySliderSolution($puzzle['token'], $targetX);
 $replaySlide = $interactive->verifySliderSolution($puzzle['token'], $targetX); // Must fail: single use!
 $puzzle2 = $interactive->generateSliderPuzzle(300, 150);
 $invalidSlide = $interactive->verifySliderSolution($puzzle2['token'], 999);
-assertTest($noLeak && $validSlide && !$replaySlide && !$invalidSlide, "Interactive Step-Up hides target coordinates, validates alignment, and prevents replay");
+assertTest($noLeak && $validSlide && !$replaySlide && !$invalidSlide, "Interactive Step-Up encrypts coordinates in AES-256-GCM, validates alignment, and prevents replay");
 
-// 16. Accessible Audio Challenge Security (No Answer Leak + Replay Prevention)
+// 16. Accessible Audio Challenge Security (Encrypted Token + No Answer Leak + Replay Prevention)
+$audioSecret = 'secret-key-for-audio-challenge-test';
 $audioMem = new MemoryNonceStorage();
-$audio = new AudioChallenge('secret-key-for-audio-challenge-test', $audioMem);
+$audio = new AudioChallenge($audioSecret, $audioMem);
 $challengeAudio = $audio->generate(4);
-$noAudioLeak = !isset($challengeAudio['digits']) && str_starts_with($challengeAudio['audio_wav'], 'data:audio/wav;base64,');
-$audioData = json_decode(base64_decode($challengeAudio['token']), true);
+$noAudioLeak = !isset($challengeAudio['digits']) && str_starts_with($challengeAudio['audio_wav'], 'data:audio/wav;base64,')
+    && json_decode((string)base64_decode(strtr($challengeAudio['token'], '-_', '+/'), true), true) === null;
+$audioData = SealedToken::unseal($challengeAudio['token'], $audioSecret, 'xivig-aegis-audio-v1', 'XIVIG-AEGIS-AUDIO-V1');
 $secretDigits = (string)($audioData['d'] ?? '');
 $validAudio = $audio->verify($challengeAudio['token'], $secretDigits);
 $replayAudio = $audio->verify($challengeAudio['token'], $secretDigits); // Must fail: single use!
 $challengeAudio2 = $audio->generate(4);
 $invalidAudio = $audio->verify($challengeAudio2['token'], '9999');
-assertTest($noAudioLeak && $validAudio && !$replayAudio && !$invalidAudio && strlen($challengeAudio['audio_wav']) > 500, "Accessible Audio Challenge synthesizes WAV, never leaks digits, and enforces single-use");
+assertTest($noAudioLeak && $validAudio && !$replayAudio && !$invalidAudio && strlen($challengeAudio['audio_wav']) > 500, "Accessible Audio Challenge synthesizes WAV, encrypts digits in AES-256-GCM, and enforces single-use");
+
+// 17. Visual Image CAPTCHA Security (Opaque AES-GCM Token + Zero Plaintext Leak + Replay Prevention)
+$imgSecret = 'secret-key-for-image-captcha-test!';
+$imgStorage = new MemoryNonceStorage();
+$imageCaptcha = new ImageChallenge($imgSecret, $imgStorage);
+$imgChallenge = $imageCaptcha->generate(5, 220, 70);
+$noImgLeak = !isset($imgChallenge['code']) && !isset($imgChallenge['answer'])
+    && (str_starts_with($imgChallenge['image'], 'data:image/png;base64,') || str_starts_with($imgChallenge['image'], 'data:image/svg+xml;base64,'))
+    && json_decode((string)base64_decode(strtr($imgChallenge['token'], '-_', '+/'), true), true) === null;
+
+$imgData = SealedToken::unseal($imgChallenge['token'], $imgSecret, 'xivig-aegis-image-v1', 'XIVIG-AEGIS-IMAGE-V1');
+$imgCode = (string)($imgData['c'] ?? '');
+$validImg = $imageCaptcha->verify($imgChallenge['token'], strtolower($imgCode));
+$replayImg = $imageCaptcha->verify($imgChallenge['token'], $imgCode);
+$imgChallenge2 = $imageCaptcha->generate(5);
+$wrongImg = $imageCaptcha->verify($imgChallenge2['token'], 'WRONG');
+$imgData2 = SealedToken::unseal($imgChallenge2['token'], $imgSecret, 'xivig-aegis-image-v1', 'XIVIG-AEGIS-IMAGE-V1');
+$afterWrongImg = $imageCaptcha->verify($imgChallenge2['token'], (string)($imgData2['c'] ?? ''));
+assertTest($noImgLeak && $validImg && !$replayImg && !$wrongImg && !$afterWrongImg, "Image CAPTCHA seals code in AES-256-GCM, verifies case-insensitively, and prevents replay/brute-force");
+
+// 18. Full Aegis MODE_IMAGE End-to-End & PoW-Only Bypass Prevention
+$imgAegisConfig = new AegisConfig(
+    secretKey: $imgSecret,
+    mode: AegisConfig::MODE_IMAGE,
+    powDifficulty: 2
+);
+$imgAegis = new Aegis($imgAegisConfig, new MemoryNonceStorage());
+$issuedImg = $imgAegis->createChallenge($ip, $ua);
+$bypassAttempt = $imgAegis->verify(base64_encode(json_encode([
+    'token' => $issuedImg['token'],
+    'powNonce' => ProofOfWork::solve($issuedImg['seed'], $issuedImg['difficulty']),
+    'telemetry' => ['webdriver' => false, 'durationMs' => 2000],
+])), $ip, $ua);
+
+$issuedImg2 = $imgAegis->createChallenge($ip, $ua);
+$solvedData2 = SealedToken::unseal($issuedImg2['image_token'], $imgSecret, 'xivig-aegis-image-v1', 'XIVIG-AEGIS-IMAGE-V1');
+$solvedCode2 = (string)($solvedData2['c'] ?? '');
+$validAegisImg = $imgAegis->verify(base64_encode(json_encode([
+    'token' => $issuedImg2['token'],
+    'powNonce' => '0',
+    'imageToken' => $issuedImg2['image_token'],
+    'imageCode' => $solvedCode2,
+    'telemetry' => ['webdriver' => false, 'durationMs' => 3000],
+])), $ip, $ua);
+
+assertTest(
+    ($issuedImg['mode'] ?? '') === 'image'
+    && !$bypassAttempt->isHuman && in_array('IMAGE_CAPTCHA_REQUIRED', $bypassAttempt->flags, true)
+    && $validAegisImg->isHuman && in_array('IMAGE_CAPTCHA_VERIFIED', $validAegisImg->flags, true),
+    "Aegis MODE_IMAGE issues image challenges, blocks PoW-only bypass, and verifies valid image codes"
+);
+
+// 19. Full Aegis MODE_INTERACTIVE End-to-End & PoW-Only Bypass Prevention
+$sliderAegisConfig = new AegisConfig(
+    secretKey: $interactiveSecret,
+    mode: AegisConfig::MODE_INTERACTIVE,
+    powDifficulty: 2
+);
+$sliderAegis = new Aegis($sliderAegisConfig, new MemoryNonceStorage());
+$issuedSlider = $sliderAegis->createChallenge($ip, $ua);
+$sliderBypass = $sliderAegis->verify(base64_encode(json_encode([
+    'token' => $issuedSlider['token'],
+    'powNonce' => ProofOfWork::solve($issuedSlider['seed'], $issuedSlider['difficulty']),
+    'telemetry' => ['webdriver' => false, 'durationMs' => 2000],
+])), $ip, $ua);
+
+$issuedSlider2 = $sliderAegis->createChallenge($ip, $ua);
+$sliderSecret2 = SealedToken::unseal($issuedSlider2['puzzle_token'], $interactiveSecret, 'xivig-aegis-slider-v1', 'XIVIG-AEGIS-SLIDER-V1');
+$validAegisSlider = $sliderAegis->verify(base64_encode(json_encode([
+    'token' => $issuedSlider2['token'],
+    'powNonce' => '0',
+    'puzzleToken' => $issuedSlider2['puzzle_token'],
+    'sliderX' => (int)($sliderSecret2['x'] ?? 0),
+    'telemetry' => ['webdriver' => false, 'durationMs' => 2500],
+])), $ip, $ua);
+
+assertTest(
+    ($issuedSlider['mode'] ?? '') === 'interactive'
+    && !$sliderBypass->isHuman && in_array('INTERACTIVE_PUZZLE_REQUIRED', $sliderBypass->flags, true)
+    && $validAegisSlider->isHuman && in_array('INTERACTIVE_PUZZLE_VERIFIED', $validAegisSlider->flags, true),
+    "Aegis MODE_INTERACTIVE issues slider challenges, blocks PoW-only bypass, and verifies valid slider positions"
+);
+
+// 20. IPv6 /64 Rate Limiting & CIDR IP Whitelist Enforcement
+RateLimiter::resetInMemory();
+$v6Limiter = new RateLimiter(maxAttempts: 2, windowSeconds: 60, fallbackPolicy: RateLimiter::POLICY_MEMORY);
+$v6a = $v6Limiter->check('2001:db8:abcd:0012::1');
+$v6b = $v6Limiter->check('2001:db8:abcd:0012::9999');
+$v6c = $v6Limiter->check('2001:db8:abcd:0012:ffff::1'); // Same /64 subnet!
+
+$wlConfig = new AegisConfig(
+    secretKey: $imgSecret,
+    powDifficulty: 2,
+    ipWhitelist: ['10.20.0.0/16']
+);
+$wlLimiter = new RateLimiter(maxAttempts: 1, windowSeconds: 60, fallbackPolicy: RateLimiter::POLICY_MEMORY);
+$wlAegis = new Aegis($wlConfig, new MemoryNonceStorage(), $wlLimiter);
+$wl1 = $wlAegis->createChallenge('10.20.5.5', $ua);
+$wl2 = $wlAegis->createChallenge('10.20.5.5', $ua); // Exceeds maxAttempts=1 if not whitelisted
+assertTest(
+    $v6a['allowed'] && $v6b['allowed'] && !$v6c['allowed']
+    && isset($wl1['token'], $wl2['token']) && !isset($wl2['error']),
+    "RateLimiter masks IPv6 to /64 and Aegis enforces CIDR ipWhitelist"
+);
+
+// 21. Cross-IP / Cross-Challenge Token Transplanting Prevention (Solver Farm Defense)
+$farmImgA = $imgAegis->createChallenge('198.51.100.10', $ua);
+$farmImgB = $imgAegis->createChallenge('203.0.113.20', $ua);
+$farmCodeB = (string)(SealedToken::unseal($farmImgB['image_token'], $imgSecret, 'xivig-aegis-image-v1', 'XIVIG-AEGIS-IMAGE-V1')['c'] ?? '');
+$imgTransplantRes = $imgAegis->verify(base64_encode(json_encode([
+    'token' => $farmImgA['token'],
+    'powNonce' => '0',
+    'imageToken' => $farmImgB['image_token'],
+    'imageCode' => $farmCodeB,
+    'telemetry' => ['webdriver' => false, 'durationMs' => 2500],
+])), '198.51.100.10', $ua);
+
+$farmSliderA = $sliderAegis->createChallenge('198.51.100.10', $ua);
+$farmSliderB = $sliderAegis->createChallenge('203.0.113.20', $ua);
+$farmTargetB = (int)(SealedToken::unseal($farmSliderB['puzzle_token'], $interactiveSecret, 'xivig-aegis-slider-v1', 'XIVIG-AEGIS-SLIDER-V1')['x'] ?? 0);
+$sliderTransplantRes = $sliderAegis->verify(base64_encode(json_encode([
+    'token' => $farmSliderA['token'],
+    'powNonce' => '0',
+    'puzzleToken' => $farmSliderB['puzzle_token'],
+    'sliderX' => $farmTargetB,
+    'telemetry' => ['webdriver' => false, 'durationMs' => 2500],
+])), '198.51.100.10', $ua);
+
+assertTest(
+    !$imgTransplantRes->isHuman && in_array('IMAGE_CAPTCHA_FAILED', $imgTransplantRes->flags, true)
+    && !$sliderTransplantRes->isHuman && in_array('INTERACTIVE_PUZZLE_FAILED', $sliderTransplantRes->flags, true),
+    "Cross-IP/session image_token and puzzle_token transplanting is rejected"
+);
+
+// 22. Datacenter CIDR Blocking Enforcement
+$dcConfig = new AegisConfig(
+    secretKey: $imgSecret,
+    powDifficulty: 2,
+    blockDatacenterIps: true,
+    ipWhitelist: ['198.51.100.50'],
+    datacenterCidrs: ['198.51.100.0/24']
+);
+$dcAegis = new Aegis($dcConfig, new MemoryNonceStorage());
+$dcBlocked = $dcAegis->createChallenge('198.51.100.25', $ua);
+$dcAllowed = $dcAegis->createChallenge('198.51.100.50', $ua);
+assertTest(
+    ($dcBlocked['error'] ?? '') === 'DATACENTER_IP_BLOCKED' && isset($dcAllowed['token']),
+    "Datacenter CIDR blocking rejects non-whitelisted datacenter IPs while honoring whitelist"
+);
 
 echo PHP_EOL . "Summary: $passed passed, $failed failed." . PHP_EOL;
 exit($failed > 0 ? 1 : 0);

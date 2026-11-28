@@ -7,10 +7,12 @@ namespace Aegis\Captcha\Adapters\Laravel;
 use Aegis\Captcha\Adapters\Laravel\Middleware\AegisProtectMiddleware;
 use Aegis\Captcha\Aegis;
 use Aegis\Captcha\Config\AegisConfig;
+use Aegis\Captcha\Security\RateLimiter;
 use Aegis\Captcha\Storage\FileNonceStorage;
 use Aegis\Captcha\Storage\Psr16NonceStorage;
 use Illuminate\Support\ServiceProvider;
 use RuntimeException;
+use Throwable;
 
 final class AegisServiceProvider extends ServiceProvider
 {
@@ -38,7 +40,29 @@ final class AegisServiceProvider extends ServiceProvider
             $storage = $cache
                 ? new Psr16NonceStorage($cache, 'aegis:' . hash('sha256', $secret) . ':')
                 : new FileNonceStorage(storage_path('framework/cache/aegis-nonces'));
-            return new Aegis($config, $storage);
+
+            $redisClient = null;
+            if ($app['config']->get('cache.default') === 'redis' && $app->bound('redis')) {
+                try {
+                    $client = $app->make('redis')->connection()->client();
+                    if (is_object($client) && method_exists($client, 'eval')) {
+                        $redisClient = $client;
+                    }
+                } catch (Throwable) {
+                    $redisClient = null;
+                }
+            }
+
+            $rateLimiter = new RateLimiter(
+                maxAttempts: 30,
+                windowSeconds: 60,
+                redis: $redisClient,
+                prefix: 'aegis:' . hash('sha256', $secret) . ':rl:',
+                fallbackPolicy: RateLimiter::POLICY_DURABLE_FILE,
+                storageDir: storage_path('framework/cache/aegis-ratelimit')
+            );
+
+            return new Aegis($config, $storage, $rateLimiter);
         });
 
         $this->app->alias('aegis.captcha', Aegis::class);
@@ -75,6 +99,18 @@ final class AegisServiceProvider extends ServiceProvider
         \Illuminate\Support\Facades\Route::get('/vendor/aegis/js/aegis-worker.js', function () {
             return response()->file(__DIR__ . '/../../../assets/js/aegis-worker.js', [
                 'Content-Type' => 'application/javascript',
+                'Cache-Control' => 'public, max-age=86400'
+            ]);
+        });
+        \Illuminate\Support\Facades\Route::get('/vendor/aegis/js/aegis.js', function () {
+            return response()->file(__DIR__ . '/../../../assets/js/aegis.js', [
+                'Content-Type' => 'application/javascript',
+                'Cache-Control' => 'public, max-age=86400'
+            ]);
+        });
+        \Illuminate\Support\Facades\Route::get('/vendor/aegis/css/aegis.css', function () {
+            return response()->file(__DIR__ . '/../../../assets/css/aegis.css', [
+                'Content-Type' => 'text/css',
                 'Cache-Control' => 'public, max-age=86400'
             ]);
         });

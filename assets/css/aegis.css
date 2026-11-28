@@ -1,6 +1,7 @@
 .aegis-guard-widget {
     margin: 12px 0;
-    display: inline-block;
+    display: block;
+    width: 100%;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
 
@@ -58,20 +59,61 @@
     background: #f8fafc;
     border: 1px solid #cbd5e1;
     border-radius: 8px;
-    width: 290px;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
     box-shadow: 0 2px 4px rgba(0,0,0,0.04);
 }
 
+.aegis-interactive-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
 .aegis-interactive-title {
-    margin: 0 0 8px 0;
+    margin: 0;
     font-size: 12px;
     font-weight: 600;
     color: #334155;
 }
 
+.aegis-puzzle-stage {
+    position: relative;
+    max-width: 100%;
+    border-radius: 6px;
+    overflow: hidden;
+    border: 1px solid #cbd5e1;
+    margin-bottom: 8px;
+    background: #0f172a;
+}
+
+.aegis-puzzle-bg {
+    display: block;
+    user-select: none;
+    -webkit-user-drag: none;
+}
+
+.aegis-puzzle-piece {
+    position: absolute;
+    left: 0;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+    user-select: none;
+    -webkit-user-drag: none;
+}
+
+.aegis-interactive-hint {
+    margin-top: 6px;
+    font-size: 11px;
+    color: #64748b;
+}
+
 .aegis-slider-track {
     position: relative;
-    width: 280px;
+    max-width: 100%;
+    width: 300px;
     height: 38px;
     background: #e2e8f0;
     border-radius: 20px;
@@ -121,9 +163,110 @@
     outline-offset: 2px;
 }
 
+/* Image CAPTCHA Styles */
+.aegis-image-box {
+    padding: 0;
+    background: transparent;
+    border: none;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    box-shadow: none;
+}
+
+.aegis-image-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.aegis-image-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #334155;
+}
+
+.aegis-image-refresh {
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #1e40af;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+
+.aegis-image-refresh:hover {
+    background: #dbeafe;
+}
+
+.aegis-image-refresh:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
+}
+
+.aegis-image-frame {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    overflow: hidden;
+    margin-bottom: 8px;
+}
+
+.aegis-image-preview {
+    display: block;
+    width: 100%;
+    height: auto;
+    user-select: none;
+    -webkit-user-drag: none;
+}
+
+.aegis-image-input-row {
+    display: block;
+    width: 100%;
+}
+
+.aegis-image-input {
+    width: 100%;
+    padding: 7px 10px;
+    font-size: 14px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #0f172a;
+    background: #ffffff;
+    border: 1px solid #94a3b8;
+    border-radius: 6px;
+    box-sizing: border-box;
+}
+
+.aegis-image-input:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 1px;
+    border-color: #2563eb;
+}
+
+.aegis-image-hint {
+    margin-top: 5px;
+    font-size: 11px;
+    color: #64748b;
+}
+
+.aegis-image-hint.aegis-image-hint-error {
+    color: #b91c1c;
+    font-weight: 600;
+}
+
 /* Reduced Motion Preference */
 @media (prefers-reduced-motion: reduce) {
-    .aegis-badge, .aegis-slider-handle {
+    .aegis-badge, .aegis-slider-handle, .aegis-image-refresh {
         transition: none;
     }
 }

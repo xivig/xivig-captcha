@@ -1,6 +1,6 @@
 # 03. Challenge Modes
 
-Xivig CAPTCHA v2.0 features three distinct challenge mechanisms designed for balanced security, accessibility, and user experience.
+Xivig CAPTCHA features four challenge mechanisms designed for balanced security, accessibility, and user experience.
 
 ---
 
@@ -30,8 +30,8 @@ Traditional slider captchas often leak the target coordinates to the browser in 
 **Xivig CAPTCHA strictly prevents answer leakage:**
 - **Server-Side Procedural Generation**: The server generates a randomized background canvas (300x150px) and cuts out a 40x40px piece at secret coordinates `(targetX, targetY)` using PHP GD (with SVG fallback).
 - **Masked Cutout**: A shaded cutout slot is etched into the background image. The separated piece is rendered on a transparent overlay.
-- **HMAC Sealed Coordinates**: The secret coordinates `targetX` and `targetY` are sealed into an HMAC-SHA256 token along with an ephemeral nonce and expiration timestamp.
-- **Client Receives Only Images**: The network response contains only `bg_image` (Base64 PNG/SVG), `piece_image`, `piece_y`, and the sealed `token`. The horizontal target coordinate `targetX` is **never transmitted to the client**.
+- **Encrypted Coordinates (`SealedToken`)**: Secret coordinates `targetX` and `targetY`, nonce, timestamp, and parent challenge binding are encrypted inside an AES-256-GCM token using an HKDF-SHA256 key (`xivig-aegis-slider-v1`).
+- **Mandatory Step-Up Enforcement**: In `MODE_INTERACTIVE`, `Aegis::verify()` rejects PoW-only submissions (`INTERACTIVE_PUZZLE_REQUIRED`) and rejects slider tokens transplanted from another IP or challenge.
 
 ### Server-Side Verification:
 ```php
@@ -67,8 +67,7 @@ The `AudioChallenge` engine synthesizes 16-bit uncompressed PCM WAV audio direct
 - Zero external binary requirements: does not require `ffmpeg`, `sox`, or external cloud TTS APIs.
 
 ### Security & Privacy:
-- **No Plaintext Leaks**: The plaintext digits are never returned in the client response payload.
-- **HMAC Token Sealing**: The expected digits are cryptographically sealed with the server's master key and a unique nonce.
+- **No Plaintext Leaks**: Digits are encrypted inside an AES-256-GCM `SealedToken` (`xivig-aegis-audio-v1`) and synthesized with dual-tone harmonics, pitch/timing jitter, and shaped pink noise.
 - **Single-Use Replay Protection**: Atomically claims the nonce upon the first verification attempt.
 
 ### PHP Usage:
@@ -88,4 +87,34 @@ $isValid = $audio->verify(
     submittedDigits: (string)$_POST['audio_code'],
     maxAgeSeconds: 180
 );
+```
+
+---
+
+## 4. Mode D: Visual Image CAPTCHA (`mode: 'image'`)
+
+For flows requiring an explicit human-readable character challenge, `AegisConfig::MODE_IMAGE` enables server-rendered distorted text image CAPTCHAs.
+
+### Security Architecture & Zero Plaintext Leakage:
+- **Server-Side Rendering**: Uses PHP GD (with sinusoidal wave distortion, rotated/scaled glyphs, noise dots, and interference arcs) and automatically falls back to distorted SVG if `ext-gd` is unavailable.
+- **Opaque AES-256-GCM Token**: Unlike naive implementations that expose answers or plain JSON in tokens, `ImageChallenge` encrypts the expected code, nonce, and timestamp with AES-256-GCM using an HKDF-derived key.
+- **Single-Use Anti-Replay**: Verification atomically claims the challenge nonce so neither successful nor failed tokens can be replayed or brute-forced.
+- **Bypass Protection**: When `mode` is `AegisConfig::MODE_IMAGE`, `Aegis::verify()` strictly requires a valid `imageCode` and `imageToken`, rejecting PoW-only submissions.
+
+### PHP Usage:
+```php
+use Aegis\Captcha\Aegis;
+use Aegis\Captcha\Config\AegisConfig;
+
+$config = new AegisConfig(
+    secretKey: $_ENV['AEGIS_SECRET_KEY'],
+    mode: AegisConfig::MODE_IMAGE
+);
+
+$aegis = new Aegis($config);
+$challenge = $aegis->createImageChallenge(length: 5, width: 220, height: 70);
+// $challenge['image'] contains 'data:image/png;base64,...' (or SVG fallback)
+// $challenge['token'] contains the encrypted AES-256-GCM token
+
+$isValid = $aegis->verifyImageChallenge($challenge['token'], $_POST['code']);
 ```

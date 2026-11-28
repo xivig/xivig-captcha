@@ -1,6 +1,6 @@
 # Xivig CAPTCHA (`xivig/captcha`) — Documentation Hub
 
-Welcome to the official documentation for **Xivig CAPTCHA (AegisGuard v2.0)**, an enterprise-grade, privacy-first, framework-agnostic anti-bot and anti-abuse security engine for PHP.
+Welcome to the official documentation for **Xivig CAPTCHA (AegisGuard v2.1)**, an enterprise-grade, privacy-first, framework-agnostic anti-bot and anti-abuse security engine for PHP. Available on [Packagist (`xivig/captcha`)](https://packagist.org/packages/xivig/captcha).
 
 ---
 
@@ -10,7 +10,7 @@ Welcome to the official documentation for **Xivig CAPTCHA (AegisGuard v2.0)**, a
 |:---|:---|:---|
 | **[01. Getting Started](01-getting-started.md)** | Core Architecture | Quickstart, installation, challenge lifecycle, and security boundaries. |
 | **[02. Configuration Reference](02-configuration.md)** | Configuration | Complete `.env` variables, `aegis.php` options, and tuning parameters. |
-| **[03. Challenge Modes](03-challenge-modes.md)** | Challenge Types | Invisible PoW, Interactive Slider Step-Up, and Accessible Audio Challenge. |
+| **[03. Challenge Modes](03-challenge-modes.md)** | Challenge Types | Invisible PoW, Interactive Slider Step-Up, Accessible Audio Challenge, and Image CAPTCHA. |
 | **[04. Framework Integrations](04-framework-integrations/)** | Backend Integrations | Detailed integration guides for all major PHP frameworks. |
 | &nbsp;&nbsp;↳ [Laravel Guide](04-framework-integrations/laravel.md) | Laravel 10 / 11 / 12 / 13 | Service Provider, Blade directives, Validation Rule, Middleware, Livewire. |
 | &nbsp;&nbsp;↳ [Symfony Guide](04-framework-integrations/symfony.md) | Symfony 6 / 7 | Controllers, Form Types, Event Subscribers, Twig templates. |
@@ -28,7 +28,7 @@ Welcome to the official documentation for **Xivig CAPTCHA (AegisGuard v2.0)**, a
 ## Architectural Principles
 
 1. **Lightweight & Invisible by Default**: Over 95% of legitimate human visitors complete the bounded SHA-256 micro-puzzle invisibly via background Web Worker in < 20ms without any friction or puzzle interactions.
-2. **Zero Plaintext Answer Leaks**: Interactive sliders render background and cutout puzzle pieces exclusively on the server (GD / SVG) with HMAC-SHA256 seals. Audio challenges synthesize 16-bit uncompressed PCM WAV tones. Answers are never sent to the client.
+2. **Zero Plaintext Answer Leaks**: Image CAPTCHA, interactive slider, and audio challenge tokens are encrypted with AES-256-GCM (`SealedToken`) and bound to the parent challenge seed so answers cannot be read or transplanted across IPs/sessions.
 3. **Atomic Single-Use Replay Defense**: Every challenge token (PoW, Slider, Audio) binds a unique nonce that is consumed atomically using Redis `SET key 1 NX EX ttl` or kernel-locked filesystem storage (`flock(LOCK_EX)`).
 4. **Resilient Rate Limiting**: The sliding-window rate limiter features multi-process file locking fallback (`POLICY_DURABLE_FILE`) to solve PHP-FPM worker isolation when Redis is offline.
 5. **Privacy First**: Zero invasive canvas, WebGL, or audio fingerprinting. Complies with GDPR, CCPA, and modern privacy regulations.

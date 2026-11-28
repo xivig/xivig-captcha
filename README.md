@@ -6,32 +6,33 @@
 [![PHP Version](https://img.shields.io/badge/php-%3E%3D8.2-8892BF.svg?style=flat-square)](https://php.net)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/xivig/xivig-captcha/ci.yml?branch=main&style=flat-square)](https://github.com/xivig/xivig-captcha/actions)
 
-`xivig/captcha` is a framework-agnostic PHP challenge component. It issues short-lived authenticated challenges and asks the browser to solve a bounded SHA-256 proof-of-work puzzle. It includes Laravel, native PHP and PSR-15 integration points.
+**Packagist:** [`xivig/captcha`](https://packagist.org/packages/xivig/captcha) · **GitHub:** [`xivig/xivig-captcha`](https://github.com/xivig/xivig-captcha)
 
-> **Security boundary:** A valid proof-of-work shows that the challenge was completed. It does not prove that a visitor is human. Use Aegis alongside server-side rate limiting, CSRF protection, input validation, account security and abuse monitoring. For high-risk applications, consider a managed challenge/risk service with accessibility and privacy guarantees.
+`xivig/captcha` is a privacy-conscious, framework-agnostic PHP challenge and anti-abuse toolkit. It combines bounded SHA-256 Proof-of-Work, server-rendered Image CAPTCHAs, interactive slider puzzles, and acoustic WAV challenges, with integrations for Laravel, WordPress, PSR-15, and Native PHP.
+
+> **Security boundary:** Passing a PoW or CAPTCHA challenge demonstrates bounded computational or user effort, not absolute proof of human identity. Always pair Aegis with server-side per-account rate limiting, CSRF protection, `TrustProxies` configuration, input validation, and abuse monitoring.
 
 ## What it provides
 
-- AES-256-GCM authenticated challenge tokens with HKDF-derived keys and versioned associated data.
-- Expiration checks, optional IP-subnet/User-Agent binding and single-use nonce claims.
-- Bounded browser proof-of-work using a Web Worker where permitted, with a yielding fallback.
-- **Interactive Step-Up Challenge (v2.0)**: Server-rendered visual slider puzzle with hidden coordinates and atomic single-use tokens.
-- **Accessible Audio Challenge (v2.0)**: Synthesized multi-tone acoustic WAV stream for visually impaired users without answer leaks.
-- **Durable Rate Limiting (v2.0)**: Atomic multi-process file-locking fallback (`POLICY_DURABLE_FILE`) solving PHP-FPM worker isolation when Redis is offline.
-- **Adaptive Difficulty (v2.0)**: Sliding-window traffic burst monitoring that dynamically scales computational difficulty.
-- **Native Redis Storage (v2.0)**: Direct atomic `SET NX EX` replay protection supporting PhpRedis, RedisCluster, and Predis.
-- **WordPress & WooCommerce Plugin (v2.0)**: Complete plugin with admin settings, capability checks, CSRF nonces, and login/checkout protection.
-- Request-size and payload validation, generic client-facing errors and conservative risk hints.
-- Laravel service provider (Laravel 10, 11, 12, 13), validation rule, middleware, native PHP helper, and PSR-15/PSR-17 middleware.
-- Accessible status UI, retry behavior, reduced motion support, and form-submit gating while the challenge runs.
+- **AES-256-GCM Challenge Tokens (`TokenEngine` & `SealedToken`)**: HKDF-SHA256 derived keys, versioned AAD, TTL/clock-skew checks, `/24` IPv4 and `/64` IPv6 subnet binding, SHA-256 User-Agent binding, and single-use nonce consumption.
+- **Visual Image CAPTCHA (`mode: 'image'`)**: Server-rendered distorted-text PNG (GD) with SVG fallback, encrypted `image_token` bound to the parent challenge seed (blocking cross-IP/session solver-farm transplanting), full-width responsive UI, and refresh support.
+- **Interactive Slider Puzzle (`mode: 'interactive'`)**: Server-rendered cutout puzzle (GD/SVG) with encrypted coordinates (`SealedToken`), parent-challenge binding, mandatory step-up enforcement, and keyboard/touch drag support.
+- **Accessible Audio Challenge (`AudioChallenge`)**: Synthesized multi-harmonic WAV stream with frequency/timing jitter and shaped pink noise, sealed in AES-256-GCM without plaintext leaks.
+- **Bounded Proof-of-Work (`mode: 'invisible'` / `'hybrid'`)**: Web Worker solver (`aegis-worker.js`) for strict CSP environments with a yielding main-thread fallback.
+- **Hardened Rate Limiting & IP Filtering**: Sliding-window `RateLimiter` with Redis Lua script + multi-process `flock(LOCK_EX)` file fallback, IPv6 `/64` subnet masking, expired-file GC, CIDR `ip_whitelist`, and optional `block_datacenter_ips` + `datacenter_cidrs`.
+- **Adaptive Difficulty**: Multi-process file-backed burst detection (`AdaptiveDifficulty`) that scales difficulty under subnet traffic spikes.
+- **Atomic Replay Protection**: Native `RedisNonceStorage` (`SET NX EX`), `Psr16NonceStorage` (strict atomic `add()`), and `FileNonceStorage` (`flock(LOCK_EX)`).
+- **Framework Integrations**: Laravel 10–13 (auto-discovered ServiceProvider, Blade directives, `AegisHumanRule`, `AegisProtectMiddleware`, fallback asset routes, Redis rate limiter wiring), PSR-15/PSR-17 middleware, Native PHP helper, and WordPress/WooCommerce plugin.
 
 ## Requirements
 
-- PHP 8.2+; OpenSSL, JSON and Hash extensions.
-- Browser with Fetch, Web Crypto, and modern JavaScript. A bounded fallback is provided when Blob workers are blocked.
-- Laravel integration requires Laravel/Illuminate. PSR-15 integration requires PSR-7 and PSR-15 packages.
+- PHP 8.2+ with `ext-openssl`, `ext-json`, and `ext-hash`.
+- Optional: `ext-gd` for PNG rendering in `ImageChallenge` and `InteractiveChallenge` (automatic SVG fallback if omitted), and `ext-redis` for distributed Redis storage/rate-limiting.
+- Browser with Fetch, Web Crypto, and modern JavaScript.
 
 ## Installation
+
+Install from [Packagist](https://packagist.org/packages/xivig/captcha):
 
 ```bash
 composer require xivig/captcha
@@ -43,9 +44,23 @@ Generate a dedicated secret (do not commit it):
 php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"
 ```
 
-Set `AEGIS_SECRET_KEY` in the environment. In Laravel, publish configuration with `php artisan vendor:publish --tag=aegis-config`.
+Set `AEGIS_SECRET_KEY` in the environment (or `AEGIS_MODE=image` for visual image CAPTCHA). In Laravel, publish config and assets:
 
-## Laravel usage
+```bash
+php artisan vendor:publish --tag=aegis-config
+php artisan vendor:publish --tag=aegis-assets
+```
+
+## Image CAPTCHA & Laravel usage
+
+Enable image CAPTCHA in `.env`:
+
+```env
+AEGIS_MODE=image
+AEGIS_POW_DIFFICULTY=3
+```
+
+Validate in your controller:
 
 ```php
 use Aegis\Captcha\Adapters\Laravel\Rules\AegisHumanRule;
@@ -55,17 +70,22 @@ $request->validate([
 ]);
 ```
 
-Place the widget inside the target form and load the published client asset:
+Place the widget inside your Blade form:
 
 ```blade
 @aegisStyle
 <form method="POST" action="/submit">
     @csrf
-    <div id="aegis-container"></div>
+    @aegisWidget
+    @error('aegis_payload')
+        <div class="invalid-feedback d-block">{{ $message }}</div>
+    @enderror
     <button type="submit">Submit</button>
 </form>
-<script src="{{ asset('vendor/aegis/js/aegis.js') }}" defer></script>
-<script>document.addEventListener('DOMContentLoaded', () => new Aegis());</script>
+@aegisScript
+<script>
+    document.addEventListener('DOMContentLoaded', () => new Aegis());
+</script>
 ```
 
 The Laravel service provider registers the challenge route. Keep the framework CSRF middleware enabled on the form route.

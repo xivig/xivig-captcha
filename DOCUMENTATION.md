@@ -1,7 +1,8 @@
 # Xivig CAPTCHA (`xivig/captcha`) — Complete Integration Manual
 
-> **Universal Anti-Bot & Anti-Abuse Security Engine for Modern PHP Frameworks**  
-> Protects forms, APIs, and authentication endpoints using client-side Web Worker Proof-of-Work (PoW), behavioral dynamics, interactive slider puzzles, and accessible audio synthesis.
+> **Universal Anti-Bot & Anti-Abuse Security Engine for Modern PHP Frameworks (v2.1)**  
+> Protects forms, APIs, and authentication endpoints using client-side Web Worker Proof-of-Work (PoW), distorted visual Image CAPTCHA (`MODE_IMAGE`), interactive slider puzzles, and multi-harmonic acoustic audio synthesis.
+> **Packagist:** [`xivig/captcha`](https://packagist.org/packages/xivig/captcha) · **GitHub:** [`xivig/xivig-captcha`](https://github.com/xivig/xivig-captcha)
 
 ---
 
@@ -13,7 +14,7 @@ The complete documentation suite has been organized into modular, deep-dive guid
 |:---|:---|:---|
 | **01. Architecture** | [01-getting-started.md](docs/01-getting-started.md) | Security boundaries, requirements, challenge lifecycle, and execution flow. |
 | **02. Configuration** | [02-configuration.md](docs/02-configuration.md) | `.env` variables, `AegisConfig` options, PoW difficulty tuning, and storage drivers. |
-| **03. Challenge Modes** | [03-challenge-modes.md](docs/03-challenge-modes.md) | Mode A: Invisible PoW, Mode B: Interactive Slider (GD/SVG), Mode C: Audio WAV tones. |
+| **03. Challenge Modes** | [03-challenge-modes.md](docs/03-challenge-modes.md) | Mode A: Invisible PoW, Mode B: Interactive Slider (GD/SVG), Mode C: Audio WAV, Mode D: Image CAPTCHA. |
 | **04. Frameworks** | [04-framework-integrations/](docs/04-framework-integrations/) | Detailed framework-specific integration guides: |
 | &nbsp;&nbsp;↳ **Laravel** | [laravel.md](docs/04-framework-integrations/laravel.md) | Laravel 10/11/12/13, ServiceProvider, `@aegisWidget`, Rule, Middleware, Livewire, Inertia. |
 | &nbsp;&nbsp;↳ **Symfony** | [symfony.md](docs/04-framework-integrations/symfony.md) | Symfony 6/7, Service configuration, Challenge Controller, Form types, Twig templates. |
@@ -101,7 +102,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 ## 3. Defense In-Depth & Security Guarantees
 
 1. **Proof of Work is an Economic Anti-Abuse Friction Barrier**: Passing a challenge proves bounded computational effort was expended. It does not establish human identity. Always maintain CSRF tokens, rate limiting, and input validation.
-2. **Zero Plaintext Answer Leaks**: Slider puzzle cutout pieces and backgrounds are rendered server-side; coordinates are sealed in HMAC tokens and never sent in JSON or DOM attributes. Audio challenges synthesize WAV streams without leaking expected digits.
+2. **Zero Plaintext Answer Leaks & Anti-Transplanting**: Image, slider, and audio challenge tokens are encrypted with AES-256-GCM (`SealedToken`) using HKDF-SHA256 keys; `image_token` and `puzzle_token` are cryptographically bound to the parent challenge seed to block cross-IP solver-farm transplanting.
 3. **Atomic Replay Defense**: Nonces are consumed atomically via Redis `SET NX EX` or kernel-locked filesystem storage (`flock(LOCK_EX)`).
 4. **PHP-FPM Safe Rate Limiting**: The built-in `RateLimiter` features durable multi-process file locking (`POLICY_DURABLE_FILE`) to solve PHP-FPM isolated worker memory limitations when Redis is offline.
 
@@ -115,4 +116,4 @@ Run the enterprise automated test suite:
 php tests/run_tests.php
 ```
 
-All 16 tests pass with 0 failures across cryptography, replay defense, rate limiting, visual slider step-ups, and audio challenge synthesis.
+All 22 security checks pass with 0 failures across cryptography, replay defense, cross-IP anti-transplanting, CIDR filtering, rate limiting, image CAPTCHA, visual slider step-ups, and audio challenge synthesis.

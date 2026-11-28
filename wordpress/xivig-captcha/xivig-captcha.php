@@ -85,31 +85,30 @@ final class XivigWpPlugin
     public function initAegis(): void
     {
         $options = get_option('xivig_captcha_options', []);
-        $secretKey = $options['secret_key'] ?? (defined('AUTH_KEY') ? AUTH_KEY : 'default-xivig-wordpress-secret-key-32ch');
-
-        if (strlen($secretKey) < 32) {
-            $secretKey = str_pad($secretKey, 32, '0');
-        }
+        $secretKey = $this->resolveSecretKey($options);
+        $challengePath = (string)(parse_url(home_url('/xivig-challenge'), PHP_URL_PATH) ?: '/xivig-challenge');
 
         $config = new AegisConfig(
             secretKey: $secretKey,
             mode: $options['mode'] ?? AegisConfig::MODE_INVISIBLE,
             powDifficulty: (int)($options['pow_difficulty'] ?? 3),
-            challengeEndpoint: home_url('/?xivig=challenge')
+            challengeEndpoint: $challengePath
         );
 
         $uploadDir = wp_upload_dir();
         $storageDir = $uploadDir['basedir'] . '/xivig-nonces';
         $storage = new FileNonceStorage($storageDir);
+        $this->protectStorageDir($storageDir);
 
         $this->aegis = Aegis::init($config, $storage);
 
         // Challenge API Endpoint interceptor
-        if (isset($_GET['xivig']) && $_GET['xivig'] === 'challenge') {
+        $requestPath = (string)parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+        if ((isset($_GET['xivig']) && $_GET['xivig'] === 'challenge') || $requestPath === $challengePath) {
             header('Content-Type: application/json');
             header('Cache-Control: no-store, private');
-            $ip = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
-            $ua = $_SERVER['HTTP_USER_AGENT'] ?? 'Unknown';
+            $ip = $this->getClientIp();
+            $ua = $this->getClientUserAgent();
             echo json_encode($this->aegis->createChallenge($ip, $ua), JSON_THROW_ON_ERROR);
             exit;
         }
@@ -127,20 +126,64 @@ final class XivigWpPlugin
     public function renderCaptchaWidget(): void
     {
         if ($this->aegis) {
-            echo $this->aegis->renderWidget();
+            $workerUrl = dirname(plugin_dir_url(__FILE__), 2) . '/assets/js/aegis-worker.js';
+            echo $this->aegis->renderWidget('aegis-container', $workerUrl);
         }
+    }
+
+    private function protectStorageDir(string $storageDir): void
+    {
+        $htaccess = $storageDir . '/.htaccess';
+        if (!file_exists($htaccess)) {
+            @file_put_contents($htaccess, "<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n    Order deny,allow\n    Deny from all\n</IfModule>\n");
+        }
+        $indexPhp = $storageDir . '/index.php';
+        if (!file_exists($indexPhp)) {
+            @file_put_contents($indexPhp, "<?php\n// Silence is golden.\n");
+        }
+    }
+
+    private function resolveSecretKey(array $options): string
+    {
+        $configured = isset($options['secret_key']) ? (string)$options['secret_key'] : '';
+        if (strlen($configured) >= 32) {
+            return $configured;
+        }
+
+        if (defined('AUTH_KEY') && is_string(AUTH_KEY) && strlen(AUTH_KEY) >= 32) {
+            return AUTH_KEY;
+        }
+
+        $generated = get_option('xivig_captcha_generated_secret', '');
+        if (!is_string($generated) || strlen($generated) < 32) {
+            $generated = bin2hex(random_bytes(32));
+            update_option('xivig_captcha_generated_secret', $generated, false);
+        }
+
+        return $generated;
     }
 
     private function getClientIp(): string
     {
-        if (!empty($_SERVER['HTTP_CF_CONNECTING_IP'])) {
-            return sanitize_text_field(wp_unslash($_SERVER['HTTP_CF_CONNECTING_IP']));
+        $options = get_option('xivig_captcha_options', []);
+        if (!empty($options['trust_proxy_headers'])) {
+            if (!empty($_SERVER['HTTP_CF_CONNECTING_IP'])) {
+                $cfIp = trim(sanitize_text_field((string)wp_unslash($_SERVER['HTTP_CF_CONNECTING_IP'])));
+                if (filter_var($cfIp, FILTER_VALIDATE_IP)) {
+                    return $cfIp;
+                }
+            }
+            if (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
+                $parts = explode(',', (string)wp_unslash($_SERVER['HTTP_X_FORWARDED_FOR']));
+                $forwardedIp = trim(sanitize_text_field($parts[0]));
+                if (filter_var($forwardedIp, FILTER_VALIDATE_IP)) {
+                    return $forwardedIp;
+                }
+            }
         }
-        if (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
-            $parts = explode(',', (string)wp_unslash($_SERVER['HTTP_X_FORWARDED_FOR']));
-            return trim(sanitize_text_field($parts[0]));
-        }
-        return sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'));
+
+        $remoteAddr = sanitize_text_field((string)wp_unslash($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'));
+        return filter_var($remoteAddr, FILTER_VALIDATE_IP) ? $remoteAddr : '127.0.0.1';
     }
 
     private function getClientUserAgent(): string
@@ -243,12 +286,22 @@ final class XivigWpPlugin
         }
 
         $difficulty = isset($input['pow_difficulty']) ? (int)$input['pow_difficulty'] : 3;
-        $sanitized['pow_difficulty'] = max(1, min(6, $difficulty));
+        $sanitized['pow_difficulty'] = max(1, min(5, $difficulty));
+
+        $allowedModes = [
+            AegisConfig::MODE_INVISIBLE,
+            AegisConfig::MODE_IMAGE,
+            AegisConfig::MODE_INTERACTIVE,
+            AegisConfig::MODE_HYBRID,
+        ];
+        $mode = isset($input['mode']) ? sanitize_text_field((string)$input['mode']) : AegisConfig::MODE_INVISIBLE;
+        $sanitized['mode'] = in_array($mode, $allowedModes, true) ? $mode : AegisConfig::MODE_INVISIBLE;
 
         $sanitized['protect_login'] = !empty($input['protect_login']) ? 1 : 0;
         $sanitized['protect_register'] = !empty($input['protect_register']) ? 1 : 0;
         $sanitized['protect_comments'] = !empty($input['protect_comments']) ? 1 : 0;
         $sanitized['protect_woocommerce'] = !empty($input['protect_woocommerce']) ? 1 : 0;
+        $sanitized['trust_proxy_headers'] = !empty($input['trust_proxy_headers']) ? 1 : 0;
 
         return $sanitized;
     }
@@ -279,6 +332,17 @@ final class XivigWpPlugin
                         </td>
                     </tr>
                     <tr>
+                        <th scope="row">Challenge Mode</th>
+                        <td>
+                            <select name="xivig_captcha_options[mode]">
+                                <option value="invisible" <?php selected($options['mode'] ?? 'invisible', 'invisible'); ?>>Invisible Proof-of-Work</option>
+                                <option value="image" <?php selected($options['mode'] ?? 'invisible', 'image'); ?>>Image CAPTCHA (Distorted Text)</option>
+                                <option value="interactive" <?php selected($options['mode'] ?? 'invisible', 'interactive'); ?>>Interactive Slider</option>
+                                <option value="hybrid" <?php selected($options['mode'] ?? 'invisible', 'hybrid'); ?>>Hybrid</option>
+                            </select>
+                        </td>
+                    </tr>
+                    <tr>
                         <th scope="row">Proof of Work Difficulty</th>
                         <td>
                             <select name="xivig_captcha_options[pow_difficulty]">
@@ -296,6 +360,12 @@ final class XivigWpPlugin
                             <label><input type="checkbox" name="xivig_captcha_options[protect_register]" value="1" <?php checked(!empty($options['protect_register'])); ?>> User Registration</label><br>
                             <label><input type="checkbox" name="xivig_captcha_options[protect_comments]" value="1" <?php checked(!empty($options['protect_comments'])); ?>> Blog Comments</label><br>
                             <label><input type="checkbox" name="xivig_captcha_options[protect_woocommerce]" value="1" <?php checked(!empty($options['protect_woocommerce'])); ?>> WooCommerce Checkout</label>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Trusted Reverse Proxy</th>
+                        <td>
+                            <label><input type="checkbox" name="xivig_captcha_options[trust_proxy_headers]" value="1" <?php checked(!empty($options['trust_proxy_headers'])); ?>> Trust CF-Connecting-IP / X-Forwarded-For headers (enable only behind a verified proxy/CDN)</label>
                         </td>
                     </tr>
                 </table>

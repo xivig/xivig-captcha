@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Aegis\Captcha;
 
 use Aegis\Captcha\Challenge\AudioChallenge;
+use Aegis\Captcha\Challenge\ImageChallenge;
 use Aegis\Captcha\Challenge\InteractiveChallenge;
 use Aegis\Captcha\Config\AegisConfig;
 use Aegis\Captcha\Crypto\TokenEngine;
 use Aegis\Captcha\Engine\AdaptiveDifficulty;
+use Aegis\Captcha\Engine\EnvironmentDetector;
 use Aegis\Captcha\Engine\RiskAnalyzer;
 use Aegis\Captcha\Http\AegisResponse;
 use Aegis\Captcha\Security\RateLimiter;
@@ -28,6 +30,7 @@ final class Aegis
     private RateLimiter $rateLimiter;
     private InteractiveChallenge $interactiveChallenge;
     private AudioChallenge $audioChallenge;
+    private ImageChallenge $imageChallenge;
 
     public function __construct(
         private readonly AegisConfig $config,
@@ -39,6 +42,7 @@ final class Aegis
         $this->rateLimiter = $rateLimiter ?? new RateLimiter(maxAttempts: 30, windowSeconds: 60);
         $this->interactiveChallenge = new InteractiveChallenge($this->config->secretKey, $storage);
         $this->audioChallenge = new AudioChallenge($this->config->secretKey, $storage);
+        $this->imageChallenge = new ImageChallenge($this->config->secretKey, $storage);
     }
 
     public static function init(AegisConfig $config, ?NonceStorageInterface $storage = null): self
@@ -63,33 +67,57 @@ final class Aegis
         string $userAgent,
         ?int $difficulty = null
     ): array {
-        // 1. Check Rate Limiter
-        $rateCheck = $this->rateLimiter->check($clientIp);
-        if (!$rateCheck['allowed']) {
-            return [
-                'error' => 'RATE_LIMIT_EXCEEDED',
-                'retry_after' => $rateCheck['reset_in']
-            ];
+        $isWhitelisted = $this->isIpWhitelisted($clientIp);
+
+        if (!$isWhitelisted && $this->config->blockDatacenterIps
+            && EnvironmentDetector::isDatacenterIp($clientIp, $this->config->datacenterCidrs)) {
+            return ['error' => 'DATACENTER_IP_BLOCKED'];
+        }
+
+        // 1. Check Rate Limiter (unless IP is explicitly whitelisted)
+        if (!$isWhitelisted) {
+            $rateCheck = $this->rateLimiter->check($clientIp);
+            if (!$rateCheck['allowed']) {
+                return [
+                    'error' => 'RATE_LIMIT_EXCEEDED',
+                    'retry_after' => $rateCheck['reset_in']
+                ];
+            }
         }
 
         // 2. Compute Adaptive Difficulty if not explicitly overridden
-        $effectiveDifficulty = $difficulty ?? AdaptiveDifficulty::calculate(
-            $clientIp,
-            $this->config->powDifficulty,
-            maxDifficulty: 5
-        );
+        $effectiveDifficulty = $difficulty ?? ($isWhitelisted
+            ? $this->config->powDifficulty
+            : AdaptiveDifficulty::calculate(
+                $clientIp,
+                $this->config->powDifficulty,
+                maxDifficulty: 5
+            ));
 
         $challenge = $this->tokenEngine->issueChallengeToken($clientIp, $userAgent, $effectiveDifficulty);
 
-        // 3. Attach Interactive Step-Up visual assets if in interactive mode (NEVER leaks targetX)
+        // 3. Attach Step-Up visual assets bound to the parent challenge seed (prevents token transplanting)
         if ($this->config->mode === AegisConfig::MODE_INTERACTIVE) {
-            $puzzle = $this->interactiveChallenge->generateSliderPuzzle();
+            $puzzle = $this->interactiveChallenge->generateSliderPuzzle(binding: $challenge['seed']);
             $challenge['mode'] = 'interactive';
             $challenge['step_up'] = true;
+            $challenge['challenge_type'] = 'slider';
             $challenge['bg_image'] = $puzzle['bg_image'];
             $challenge['piece_image'] = $puzzle['piece_image'];
             $challenge['piece_y'] = $puzzle['piece_y'];
+            $challenge['width'] = $puzzle['width'];
+            $challenge['height'] = $puzzle['height'];
             $challenge['puzzle_token'] = $puzzle['token'];
+        } elseif ($this->config->mode === AegisConfig::MODE_IMAGE) {
+            $imageChallenge = $this->imageChallenge->generate(length: 5, width: 340, height: 88, binding: $challenge['seed']);
+            $challenge['mode'] = 'image';
+            $challenge['step_up'] = true;
+            $challenge['challenge_type'] = 'image';
+            $challenge['image'] = $imageChallenge['image'];
+            $challenge['image_token'] = $imageChallenge['token'];
+            $challenge['width'] = $imageChallenge['width'];
+            $challenge['height'] = $imageChallenge['height'];
+            $challenge['length'] = $imageChallenge['length'];
         } else {
             $challenge['mode'] = $this->config->mode;
         }
@@ -137,18 +165,45 @@ final class Aegis
             // 1. Decrypt, verify signature, validate TTL and atomic single-use nonce
             $tokenData = $this->tokenEngine->verifyAndConsumeToken($tokenString, $clientIp, $userAgent);
 
-            // 2. Check if interactive step-up slider answer is submitted
-            if (isset($submitted['sliderX'], $submitted['puzzleToken'])) {
-                $sliderX = (int)$submitted['sliderX'];
-                $puzzleToken = (string)$submitted['puzzleToken'];
+            if (!$this->isIpWhitelisted($clientIp) && $this->config->blockDatacenterIps
+                && EnvironmentDetector::isDatacenterIp($clientIp, $this->config->datacenterCidrs)) {
+                return AegisResponse::bot(0.0, ['DATACENTER_IP_BLOCKED']);
+            }
 
-                if ($this->interactiveChallenge->verifySliderSolution($puzzleToken, $sliderX)) {
+            // 2. Check if image CAPTCHA answer is submitted (or required in image mode)
+            if (isset($submitted['imageCode'], $submitted['imageToken'])) {
+                if (!is_string($submitted['imageCode']) || !is_string($submitted['imageToken'])) {
+                    return AegisResponse::bot(0.0, ['IMAGE_CAPTCHA_FAILED']);
+                }
+                if ($this->imageChallenge->verify($submitted['imageToken'], $submitted['imageCode'], $this->config->ttlSeconds, $tokenData['s'])) {
+                    return AegisResponse::human(1.0, ['IMAGE_CAPTCHA_VERIFIED']);
+                }
+                return AegisResponse::bot(0.0, ['IMAGE_CAPTCHA_FAILED']);
+            }
+
+            if ($this->config->mode === AegisConfig::MODE_IMAGE) {
+                return AegisResponse::bot(0.0, ['IMAGE_CAPTCHA_REQUIRED']);
+            }
+
+            // 3. Check if interactive step-up slider answer is submitted (or required in interactive mode)
+            if (isset($submitted['sliderX'], $submitted['puzzleToken'])) {
+                if (!is_string($submitted['puzzleToken']) || (!is_int($submitted['sliderX']) && !is_numeric($submitted['sliderX']))) {
+                    return AegisResponse::bot(0.0, ['INTERACTIVE_PUZZLE_FAILED']);
+                }
+                $sliderX = (int)$submitted['sliderX'];
+                $puzzleToken = $submitted['puzzleToken'];
+
+                if ($this->interactiveChallenge->verifySliderSolution($puzzleToken, $sliderX, $this->config->ttlSeconds, $tokenData['s'])) {
                     return AegisResponse::human(1.0, ['INTERACTIVE_PUZZLE_VERIFIED']);
                 }
                 return AegisResponse::bot(0.0, ['INTERACTIVE_PUZZLE_FAILED']);
             }
 
-            // 3. Run multi-vector behavioral and environment risk analysis
+            if ($this->config->mode === AegisConfig::MODE_INTERACTIVE) {
+                return AegisResponse::bot(0.0, ['INTERACTIVE_PUZZLE_REQUIRED']);
+            }
+
+            // 4. Run multi-vector behavioral and environment risk analysis
             $analysis = RiskAnalyzer::evaluate(
                 $telemetry,
                 $powNonce,
@@ -167,6 +222,23 @@ final class Aegis
         } catch (Throwable) {
             return AegisResponse::bot(0.0, ['VERIFICATION_FAILED']);
         }
+    }
+
+    /**
+     * Creates a visual distorted-text image CAPTCHA challenge.
+     * Plaintext code is NEVER returned or readable from the token.
+     */
+    public function createImageChallenge(int $length = 5, int $width = 220, int $height = 70): array
+    {
+        return $this->imageChallenge->generate($length, $width, $height);
+    }
+
+    /**
+     * Verifies a visual image CAPTCHA response with atomic single-use replay protection.
+     */
+    public function verifyImageChallenge(string $token, string $code): bool
+    {
+        return $this->imageChallenge->verify($token, $code, $this->config->ttlSeconds);
     }
 
     /**
@@ -212,5 +284,10 @@ final class Aegis
     public function getConfig(): AegisConfig
     {
         return $this->config;
+    }
+
+    private function isIpWhitelisted(string $clientIp): bool
+    {
+        return EnvironmentDetector::ipMatchesList($clientIp, $this->config->ipWhitelist);
     }
 }

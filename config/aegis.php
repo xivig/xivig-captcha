@@ -18,8 +18,10 @@ return [
     |--------------------------------------------------------------------------
     |
     | Options:
-    | Reserved for a future challenge presentation strategy. The current client
-    | always runs the invisible proof-of-work flow and displays a status badge.
+    | - 'hybrid'      : Invisible Proof-of-Work flow with status badge (default)
+    | - 'invisible'   : Invisible Proof-of-Work flow only
+    | - 'image'       : Distorted visual text Image CAPTCHA challenge
+    | - 'interactive' : Interactive step-up slider challenge
     |
     */
     'mode' => env('AEGIS_MODE', 'hybrid'),
@@ -74,4 +76,13 @@ return [
     */
     'challenge_endpoint' => '/aegis/challenge',
     'payload_field' => 'aegis_payload',
+
+    /*
+    |--------------------------------------------------------------------------
+    | IP Filtering & Datacenter CIDRs
+    |--------------------------------------------------------------------------
+    */
+    'block_datacenter_ips' => (bool)env('AEGIS_BLOCK_DATACENTER_IPS', false),
+    'datacenter_cidrs' => [],
+    'ip_whitelist' => [],
 ];
